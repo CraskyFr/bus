@@ -1,0 +1,9 @@
+{
+  "name": "bus",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "dependencies": {
+    "gtfs-realtime-bindings": "1.1.1"
+  }
+}

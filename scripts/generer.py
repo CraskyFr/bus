@@ -47,7 +47,8 @@ def main():
             continue
         h['cirque'] = p['cirque'][1]
         index[tid] = len(courses)
-        courses.append({'l': LIGNES[trips[tid]['route_id']], 's': 'aller' if aller else 'retour', 'h': h})
+        q = {a: p[a][0] for a in h}  # ordre des arrêts dans la course, pour le retard temps réel
+        courses.append({'t': tid, 'l': LIGNES[trips[tid]['route_id']], 's': 'aller' if aller else 'retour', 'h': h, 'q': q})
 
     cal = {r['service_id']: r for r in lire(z, 'calendar.txt')}
     exc = {}

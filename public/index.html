@@ -75,6 +75,19 @@
       .arret .detail { color: var(--doux); }
       .arret .ensuite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--piste); font-size: 14px; color: var(--doux); }
       .vide { color: var(--doux); margin-top: 8px; }
+      .direct { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: #1f7a45; }
+      .direct i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px #1f7a4526; }
+      .direct.retard { color: #b4461f; }
+      .direct.avance { color: #8a6a00; }
+      .principal .direct { color: #c9f2d6; align-self: center; font-size: 16px; }
+      .principal .direct.retard { color: #ffd2bf; }
+      .principal .direct.avance { color: #ffe9a6; }
+      .alertes { display: grid; gap: 8px; margin-top: 20px; }
+      .alerte { background: #fff7e0; border: 1.5px solid #f0dc9a; border-radius: 14px; padding: 10px 14px; font-size: 15px; }
+      .alerte.grave { background: #fdebe4; border-color: #f2b9a3; color: #6b2410; }
+      .alerte summary { cursor: pointer; font-weight: 700; }
+      .alerte p { margin: 6px 0 0; }
+      .sous-alerte { font-weight: 600; opacity: 0.8; }
       footer { margin-top: 28px; font-size: 13px; color: var(--doux); }
       footer a { color: inherit; }
 
@@ -120,11 +133,12 @@
         </div>
       </div>
 
+      <section class="alertes" id="alertes" aria-label="Perturbations" hidden></section>
       <section class="principal" aria-live="polite" id="principal"></section>
       <section class="arrets" id="arrets"></section>
 
       <footer>
-        Horaires théoriques du <a href="https://transport.data.gouv.fr/datasets/reseau-interurbain-aleop-pays-de-la-loire">GTFS Aléop</a>, mis à jour chaque semaine (<span id="genere"></span>). En cas de doute : Allô Aléop 0 969 39 14 14.
+        <span id="etat-rt"></span> Horaires théoriques du <a href="https://transport.data.gouv.fr/datasets/reseau-interurbain-aleop-pays-de-la-loire">GTFS Aléop</a>, mis à jour chaque semaine (<span id="genere"></span>). En cas de doute : Allô Aléop 0 969 39 14 14.
       </footer>
     </main>
 
@@ -141,6 +155,8 @@
         marche: Number(lire('bus:marche', '0')),
       };
       let donnees = null;
+      let tempsReel = null; // réponse de /api/temps-reel, null tant qu'elle n'est pas arrivée
+      let annules = [];
 
       // Heure de Paris, quel que soit le fuseau de l'appareil.
       function maintenant() {
@@ -154,26 +170,54 @@
       const fmt = (m) => `${Math.floor(m / 60) % 24}h${String(m % 60).padStart(2, '0')}`;
       const plusJours = (date, n) => { const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 
-      // Toutes les possibilités à partir de maintenant (+ temps de marche), jusqu'à 7 jours.
-      // Chaque possibilité : arrêt de Héric, départ, arrivée (minutes depuis minuit du jour j), j = décalage en jours.
+      // Temps réel d'une course à un arrêt : retard (minutes) de la dernière mise à jour à cet arrêt ou avant
+      // (règle GTFS-RT : le retard se propage), arrêt sauté, course annulée. null si la course n'est pas suivie.
+      function direct(c, date, arret) {
+        const r = tempsReel?.courses?.[c.t];
+        if (!r || r.date !== date.replaceAll('-', '')) return null;
+        if (r.annulee) return { annule: true, retard: 0 };
+        const avant = r.arrets.filter((u) => u[0] <= c.q[arret]).sort((x, y) => x[0] - y[0]);
+        const u = avant.at(-1);
+        if (!u) return null;
+        if (u[0] === c.q[arret] && u[3]) return { annule: true, retard: 0 };
+        return u[2] == null ? null : { annule: false, retard: Math.round(u[2] / 60) };
+      }
+
+      // Toutes les possibilités à partir de maintenant (+ temps de marche), jusqu'à 7 jours, à l'heure réelle quand
+      // le bus est suivi. Chaque possibilité : arrêt de Héric, départ, arrivée (minutes depuis minuit du jour j), j = décalage
+      // en jours, prevu = départ théorique, rd = retard au départ (null sans temps réel). Les annulées vont dans `annules`.
       function possibilites(t) {
         const res = [];
+        annules = [];
         for (let j = 0; j < 8 && res.length < 40; j++) {
-          const ids = donnees.jours[plusJours(t.date, j)];
+          const date = plusJours(t.date, j);
+          const ids = donnees.jours[date];
           if (!ids) continue;
           for (const i of ids) {
             const c = donnees.courses[i];
             if (c.s !== etat.mode) continue;
             for (const a of ['neuville', 'pleinciel']) {
               if (!c.h[a]) continue;
-              const dep = enMin(etat.mode === 'aller' ? c.h[a] : c.h.cirque);
-              const arr = enMin(etat.mode === 'aller' ? c.h.cirque : c.h[a]);
+              const [de, vers] = etat.mode === 'aller' ? [a, 'cirque'] : ['cirque', a];
+              const rd = direct(c, date, de), ra = direct(c, date, vers);
+              const prevu = enMin(c.h[de]);
+              const dep = prevu + (rd?.retard ?? 0);
+              const arr = enMin(c.h[vers]) + (ra?.retard ?? rd?.retard ?? 0);
               if (j === 0 && dep < t.min + etat.marche) continue;
-              res.push({ arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr });
+              const p = { t: c.t, arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr, prevu, rd: rd ? rd.retard : null };
+              if (rd?.annule || ra?.annule) annules.push(p);
+              else res.push(p);
             }
           }
         }
         return res;
+      }
+
+      // « à l'heure », « +4 min » ou « 2 min d'avance », avec le point vert du temps réel.
+      function etatDirect(p) {
+        if (p.rd == null) return '';
+        const txt = p.rd === 0 ? "à l'heure" : p.rd > 0 ? `+${p.rd} min, prévu ${fmt(p.prevu)}` : `${-p.rd} min d'avance, prévu ${fmt(p.prevu)}`;
+        return `<span class="direct${p.rd > 1 ? ' retard' : p.rd < 0 ? ' avance' : ''}"><i></i>${txt}</span>`;
       }
 
       function quand(p, t) {
@@ -211,7 +255,7 @@
         const bus = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M8 21v-4M16 21v-4"/><circle cx="8" cy="14" r=".5"/><circle cx="16" cy="14" r=".5"/></svg>';
         principal.innerHTML = best
           ? `<div class="titre">${bus}${titre}</div>
-             <div class="grand"><span class="heure">${fmt(best.dep)}</span><span class="dans">${quand(best, t)}</span></div>
+             <div class="grand"><span class="heure">${fmt(best.dep)}</span><span class="dans">${quand(best, t)}</span>${etatDirect(best)}</div>
              <div class="trajet">${badge(best.ligne)} ${pin}<b>${aller ? NOMS[best.arret] : NOMS.cirque}</b>
                <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                ${aller ? NOMS.cirque : NOMS[best.arret]} à ${fmt(best.arr)}</div>`
@@ -220,15 +264,52 @@
         document.getElementById('arrets').innerHTML = ['neuville', 'pleinciel'].map((a) => {
           const liste = ps.filter((p) => p.arret === a).sort((x, y) => x.abs - y.abs);
           const [p, ...suite] = liste;
-          const ensuite = suite.filter((x) => x.j === p?.j).slice(0, 3).map((x) => `${fmt(x.dep)} ${x.ligne}`).join(' · ');
+          const ensuite = suite.filter((x) => x.j === p?.j).slice(0, 3).map((x) => `${fmt(x.dep)}${x.rd > 1 ? ` (+${x.rd})` : ''} ${x.ligne}`).join(' · ');
           return `<div class="arret${a === etat.voiture ? ' voiture' : ''}">
               <div class="nom">${pin}${NOMS[a]}${a === etat.voiture ? '<span class="puce">ma voiture</span>' : ''}</div>
               ${p ? `<div class="ligne"><span class="heure">${fmt(p.dep)}</span>${badge(p.ligne)}</div>
                      <div class="detail">${quand(p, t)} · ${aller ? 'Cirque' : COURT[a]} à ${fmt(p.arr)}</div>
+                     ${etatDirect(p)}
                      ${ensuite ? `<div class="ensuite">Ensuite : ${ensuite}</div>` : ''}`
                   : '<p class="vide">Aucun bus.</p>'}
             </div>`;
         }).join('');
+        rendreAlertes(t);
+      }
+
+      const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+      // Bandeau du haut : courses annulées aujourd'hui (sens affiché), puis alertes Aléop sur la 310, la E311 ou nos arrêts.
+      function rendreAlertes(t) {
+        const zone = document.getElementById('alertes');
+        const lignes = [];
+        const vus = new Set();
+        for (const p of annules.filter((x) => x.j === 0).sort((x, y) => x.prevu - y.prevu)) {
+          const cle = p.t + p.j; // une seule ligne par course, au premier arrêt
+          if (vus.has(cle)) continue;
+          vus.add(cle);
+          lignes.push(`<div class="alerte grave"><b>Annulé</b> : ${badge(p.ligne)} de ${fmt(p.prevu)} ${etat.mode === 'aller' ? 'à ' + NOMS[p.arret] : 'Place du Cirque → ' + COURT[p.arret]}</div>`);
+        }
+        for (const a of tempsReel?.alertes ?? []) {
+          const sous = [a.cause, a.effet, a.fin && `jusqu'au ${new Date(a.fin * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' })}`].filter(Boolean).join(' · ');
+          const detail = a.detail && a.detail !== '.' && a.detail !== a.titre ? `<p>${echapper(a.detail)}</p>` : '';
+          lignes.push(`<details class="alerte${a.grave ? ' grave' : ''}"><summary>${a.lignes.map(badge).join(' ')} ${echapper(a.titre)}</summary>${sous ? `<p class="sous-alerte">${echapper(sous)}</p>` : ''}${detail}</details>`);
+        }
+        zone.innerHTML = lignes.join('');
+        zone.hidden = !lignes.length;
+        const etatRt = document.getElementById('etat-rt');
+        etatRt.textContent = tempsReel?.maj
+          ? `Temps réel Aléop à ${new Date(tempsReel.maj * 1000).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Paris' }).replace(':', 'h')} (point vert : bus suivi en direct).`
+          : tempsReel === false ? 'Temps réel indisponible : horaires théoriques seulement.' : '';
+      }
+
+      async function chargerTempsReel() {
+        try {
+          const r = await fetch('/api/temps-reel');
+          tempsReel = r.ok ? await r.json() : false;
+        } catch {
+          tempsReel = false;
+        }
+        rendre();
       }
 
       document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { etat.mode = b.dataset.mode; rendre(); }));
@@ -244,8 +325,10 @@
           rendre();
         })
         .catch(() => { document.getElementById('principal').innerHTML = '<div class="titre">Horaires indisponibles</div><p>Recharge la page.</p>'; });
+      chargerTempsReel();
       setInterval(rendre, 15000);
-      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && rendre());
+      setInterval(() => document.visibilityState === 'visible' && chargerTempsReel(), 30000);
+      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && chargerTempsReel());
     </script>
   </body>
 </html>
