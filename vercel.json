@@ -3,5 +3,24 @@
   "framework": null,
   "buildCommand": "",
   "outputDirectory": "public",
-  "headers": [{ "source": "/horaires.json", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] }]
+  "headers": [
+    {
+      "source": "/(horaires|ponctualite).json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ]
 }

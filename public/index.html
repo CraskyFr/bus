@@ -10,6 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Bus" />
     <link rel="icon" href="icone.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icone-180.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -75,6 +76,26 @@
       .arret .detail { color: var(--doux); }
       .arret .ensuite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--piste); font-size: 14px; color: var(--doux); }
       .vide { color: var(--doux); margin-top: 8px; }
+      .partir { margin-top: 10px; font-size: 18px; }
+      .partir b { font-weight: 800; }
+      .position { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
+      .principal .position { font-size: 16px; opacity: 0.95; }
+      .arret .position { color: var(--doux); }
+      .carte { margin-top: 8px; }
+      .carte summary { cursor: pointer; font-weight: 700; font-size: 15px; }
+      .carte iframe { display: block; width: 100%; height: 220px; border: 0; border-radius: 14px; margin-top: 8px; background: var(--piste); }
+      .habitude { margin-top: 4px; font-size: 14px; color: var(--doux); }
+      .journee { margin-top: 16px; background: var(--carte); border: 1.5px solid var(--bord); border-radius: 20px; padding: 14px 18px; }
+      .journee summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .journee select { font: inherit; font-weight: 600; border: 0; background: var(--piste); border-radius: 10px; padding: 6px 10px; color: var(--texte); }
+      .journee table { width: 100%; border-collapse: collapse; margin-top: 10px; font-variant-numeric: tabular-nums; }
+      .journee th { text-align: left; font-size: 13px; color: var(--doux); font-weight: 600; padding: 6px 4px; }
+      .journee td { padding: 7px 4px; border-top: 1px solid var(--piste); vertical-align: middle; }
+      .journee td small { display: block; font-size: 12px; color: var(--doux); }
+      .journee tr.passe td { opacity: 0.4; }
+      .journee .retard { color: #b4461f; font-weight: 700; }
+      .journee .annule { color: #b4461f; font-weight: 800; }
+      .journee .ok { color: #1f7a45; font-weight: 700; font-size: 14px; }
       .direct { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: #1f7a45; }
       .direct i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px #1f7a4526; }
       .direct.retard { color: #b4461f; }
@@ -137,6 +158,13 @@
       <section class="principal" aria-live="polite" id="principal"></section>
       <section class="arrets" id="arrets"></section>
 
+      <details class="journee" id="journee">
+        <summary>Tous les horaires
+          <select id="jour" aria-label="Jour affiché" onclick="event.stopPropagation()"></select>
+        </summary>
+        <div id="table-jour"></div>
+      </details>
+
       <footer>
         <span id="etat-rt"></span> Horaires théoriques du <a href="https://transport.data.gouv.fr/datasets/reseau-interurbain-aleop-pays-de-la-loire">GTFS Aléop</a>, mis à jour chaque semaine (<span id="genere"></span>). En cas de doute : Allô Aléop 0 969 39 14 14.
       </footer>
@@ -157,6 +185,7 @@
       let donnees = null;
       let tempsReel = null; // réponse de /api/temps-reel, null tant qu'elle n'est pas arrivée
       let annules = [];
+      let stats = null; // ponctualite.json, relevée par aubrais
 
       // Heure de Paris, quel que soit le fuseau de l'appareil.
       function maintenant() {
@@ -204,7 +233,7 @@
               const dep = prevu + (rd?.retard ?? 0);
               const arr = enMin(c.h[vers]) + (ra?.retard ?? rd?.retard ?? 0);
               if (j === 0 && dep < t.min + etat.marche) continue;
-              const p = { t: c.t, arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr, prevu, rd: rd ? rd.retard : null };
+              const p = { t: c.t, arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr, prevu, rd: rd ? rd.retard : null, qd: c.q[de], de };
               if (rd?.annule || ra?.annule) annules.push(p);
               else res.push(p);
             }
@@ -227,6 +256,26 @@
         }
         return p.j === 1 ? 'demain' : JOURS[new Date(plusJours(t.date, p.j) + 'T12:00').getDay()];
       }
+      // Où est le bus de cette possibilité (aujourd'hui seulement) : « à X, 3 arrêts avant le tien ».
+      function ouEstLeBus(p) {
+        const v = tempsReel?.positions?.[p.t];
+        if (!v || p.j !== 0 || v.date !== maintenant().date.replaceAll('-', '')) return null;
+        const reste = p.qd - v.ordre; // arrêts avant le tien (le flux donne l'arrêt suivant, ou celui où le bus est arrêté)
+        if (reste < 0) return null;
+        const nom = echapper(donnees.noms?.[v.arret] ?? 'un arrêt de la ligne');
+        const age = Math.round((Date.now() / 1000 - v.ts) / 60);
+        const ici = p.de === 'cirque' ? 'Place du Cirque' : 'ton arrêt';
+        const txt = reste === 0
+          ? (v.arrive ? `Le bus est à ${ici}` : `Le bus arrive à ${ici}`)
+          : `Le bus est ${v.arrive ? 'à' : 'en route vers'} ${nom}, ${reste === 1 ? '1 arrêt' : reste + ' arrêts'} avant ${ici === 'ton arrêt' ? 'le tien' : ici}`;
+        return { txt: txt + (age >= 3 ? ` (il y a ${age} min)` : ''), v };
+      }
+      function carte(v) {
+        const d = 0.012;
+        const src = `https://www.openstreetmap.org/export/embed.html?bbox=${v.lon - d * 1.6},${v.lat - d},${v.lon + d * 1.6},${v.lat + d}&layer=mapnik&marker=${v.lat},${v.lon}`;
+        return `<details class="carte"><summary>Voir sur la carte</summary><iframe loading="lazy" title="Position du bus" src="${src}"></iframe></details>`;
+      }
+      const busIcone = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M8 21v-4M16 21v-4"/></svg>';
       const badge = (l) => `<span class="badge l${l}">${l}</span>`;
       const pin = '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 
@@ -255,10 +304,12 @@
         const bus = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M8 21v-4M16 21v-4"/><circle cx="8" cy="14" r=".5"/><circle cx="16" cy="14" r=".5"/></svg>';
         principal.innerHTML = best
           ? `<div class="titre">${bus}${titre}</div>
+             ${partir(best, t)}
              <div class="grand"><span class="heure">${fmt(best.dep)}</span><span class="dans">${quand(best, t)}</span>${etatDirect(best)}</div>
              <div class="trajet">${badge(best.ligne)} ${pin}<b>${aller ? NOMS[best.arret] : NOMS.cirque}</b>
                <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-               ${aller ? NOMS.cirque : NOMS[best.arret]} à ${fmt(best.arr)}</div>`
+               ${aller ? NOMS.cirque : NOMS[best.arret]} à ${fmt(best.arr)}</div>
+             ${(() => { const o = ouEstLeBus(best); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>${carte(o.v)}` : ''; })()}`
           : `<div class="titre">${bus}${titre}</div><p>Aucun bus dans les 7 prochains jours.</p>`;
 
         document.getElementById('arrets').innerHTML = ['neuville', 'pleinciel'].map((a) => {
@@ -270,11 +321,57 @@
               ${p ? `<div class="ligne"><span class="heure">${fmt(p.dep)}</span>${badge(p.ligne)}</div>
                      <div class="detail">${quand(p, t)} · ${aller ? 'Cirque' : COURT[a]} à ${fmt(p.arr)}</div>
                      ${etatDirect(p)}
+                     ${(() => { const o = ouEstLeBus(p); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>` : ''; })()}
+                     ${ponctualite(p)}
                      ${ensuite ? `<div class="ensuite">Ensuite : ${ensuite}</div>` : ''}`
                   : '<p class="vide">Aucun bus.</p>'}
             </div>`;
         }).join('');
         rendreAlertes(t);
+        rendreJournee(t);
+      }
+
+      // « Pars à 8h47 » : départ moins le temps de marche choisi (rien si 0 ou si le bus n'est pas aujourd'hui).
+      function partir(p, t) {
+        if (!etat.marche || p.j !== 0) return '';
+        const h = p.dep - etat.marche;
+        const txt = h <= t.min ? '<b>Pars maintenant</b>' : `<b>Pars à ${fmt(h)}</b> (dans ${h - t.min} min)`;
+        return `<div class="partir">${txt} pour être à l'arrêt à temps</div>`;
+      }
+
+      // Ponctualité relevée par aubrais sur les dernières semaines (ponctualite.json), pour ce départ.
+      function ponctualite(p) {
+        const s = stats?.courses?.[`${p.ligne}|${p.de}|${fmt(p.prevu)}`];
+        if (!s || s.n < 3) return '';
+        const moy = s.moyen == null ? 'toujours annulé' : s.moyen <= 1 ? "d'habitude à l'heure" : `d'habitude +${s.moyen} min`;
+        const ann = s.annule ? `, annulé ${s.annule} fois` : '';
+        return `<div class="habitude">${moy} (${s.n} jours${ann})</div>`;
+      }
+
+      // Tous les horaires d'un jour, dans le sens affiché, avec le temps réel pour aujourd'hui.
+      function rendreJournee(t) {
+        const choix = document.getElementById('jour');
+        const jours = Object.keys(donnees.jours).filter((d) => d >= t.date).slice(0, 8);
+        if (!jours.includes(etat.jour)) etat.jour = t.date;
+        choix.innerHTML = jours.map((d, i) => {
+          const nom = i === 0 ? "aujourd'hui" : i === 1 ? 'demain' : new Date(d + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+          return `<option value="${d}"${d === etat.jour ? ' selected' : ''}>${nom}</option>`;
+        }).join('');
+        const aller = etat.mode === 'aller';
+        const cols = aller ? ['neuville', 'pleinciel', 'cirque'] : ['cirque', 'pleinciel', 'neuville'];
+        const lignes = (donnees.jours[etat.jour] ?? []).map((i) => donnees.courses[i]).filter((c) => c.s === etat.mode)
+          .sort((x, y) => enMin(x.h[cols[0]] ?? x.h[cols[1]]) - enMin(y.h[cols[0]] ?? y.h[cols[1]]));
+        const corps = lignes.map((c) => {
+          const de = aller ? (c.h.neuville ? 'neuville' : 'pleinciel') : 'cirque';
+          const d = etat.jour === t.date ? direct(c, etat.jour, de) : null;
+          const passe = etat.jour === t.date && enMin(c.h[de]) + (d?.retard ?? 0) < t.min;
+          const info = d?.annule ? '<span class="annule">annulé</span>' : d && d.retard > 1 ? `<span class="retard">+${d.retard}</span>` : d ? '<span class="ok">à l\'heure</span>' : '';
+          const hab = ponctualite({ ligne: c.l, de, prevu: enMin(c.h[de]) }).replace(/<[^>]+>/g, '').replace("d'habitude ", '');
+          return `<tr${passe ? ' class="passe"' : ''}><td>${badge(c.l)}</td>${cols.map((a) => `<td>${c.h[a] ? fmt(enMin(c.h[a])) : '—'}</td>`).join('')}<td>${info}${hab ? `<small>${hab}</small>` : ''}</td></tr>`;
+        }).join('');
+        document.getElementById('table-jour').innerHTML = lignes.length
+          ? `<table><thead><tr><th>Ligne</th>${cols.map((a) => `<th>${aller && a === 'cirque' ? '→ Cirque' : !aller && a !== 'cirque' ? '→ ' + COURT[a] : COURT[a] ?? 'Cirque'}</th>`).join('')}<th></th></tr></thead><tbody>${corps}</tbody></table>`
+          : '<p class="vide">Aucun bus ce jour-là dans ce sens.</p>';
       }
 
       const echapper = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -314,6 +411,7 @@
 
       document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { etat.mode = b.dataset.mode; rendre(); }));
       document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => { etat.voiture = b.dataset.v; ecrire('bus:voiture', etat.voiture); rendre(); }));
+      document.getElementById('jour').addEventListener('change', (e) => { etat.jour = e.target.value; rendre(); });
       document.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { etat.marche = +b.dataset.m; ecrire('bus:marche', etat.marche); rendre(); }));
 
       rendre();
@@ -326,6 +424,8 @@
         })
         .catch(() => { document.getElementById('principal').innerHTML = '<div class="titre">Horaires indisponibles</div><p>Recharge la page.</p>'; });
       chargerTempsReel();
+      fetch('ponctualite.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((d) => { stats = d; rendre(); }).catch(() => {});
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
       setInterval(rendre, 15000);
       setInterval(() => document.visibilityState === 'visible' && chargerTempsReel(), 30000);
       document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && chargerTempsReel());

@@ -1,5 +1,6 @@
 // Temps réel Aléop (GTFS-RT de transport.data.gouv.fr), réduit aux lignes 310 et E311 et à nos arrêts.
-// Réponse : { maj, courses: { tripId: { date, annulee, arrets: [[ordre, arrêt, retard s, sauté]] } }, alertes: [...] }
+// Réponse : { maj, courses: { tripId: { date, annulee, arrets: [[ordre, arrêt, retard s, sauté]] } }, alertes: [...],
+//   positions: { tripId: { date, lat, lon, ordre, arret, arrive, ts } } }
 // Mise en cache 20 s sur Vercel : le flux source n'est appelé qu'une fois par tranche de 20 s, quel que soit le trafic.
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 
@@ -38,6 +39,24 @@ export function courses(feed) {
   return res;
 }
 
+// Bus 310 / E311 en circulation : position GPS et arrêt suivant (ou celui où il est arrêté).
+export function positions(feed) {
+  const res = {};
+  for (const { vehicle: v } of feed.entity) {
+    if (!v?.trip || !LIGNES.has(v.trip.routeId) || !v.position) continue;
+    res[v.trip.tripId] = {
+      date: v.trip.startDate,
+      lat: Math.round(v.position.latitude * 1e5) / 1e5,
+      lon: Math.round(v.position.longitude * 1e5) / 1e5,
+      ordre: v.currentStopSequence,
+      arret: v.stopId,
+      arrive: v.currentStatus === T.VehiclePosition.VehicleStopStatus.STOPPED_AT,
+      ts: num(v.timestamp),
+    };
+  }
+  return res;
+}
+
 export function alertes(feed, maintenant = Date.now() / 1000) {
   const res = [];
   for (const { id, alert: a } of feed.entity) {
@@ -62,7 +81,7 @@ export function alertes(feed, maintenant = Date.now() / 1000) {
 }
 
 export default async function handler(req, res) {
-  const [tu, al] = await Promise.allSettled([lire('trip-update'), lire('alerts')]);
+  const [tu, al, vp] = await Promise.allSettled([lire('trip-update'), lire('alerts'), lire('vehicle-position')]);
   if (tu.status === 'rejected' && al.status === 'rejected') {
     res.setHeader('Cache-Control', 's-maxage=10');
     return res.status(502).json({ erreur: 'flux temps réel indisponible' });
@@ -72,5 +91,6 @@ export default async function handler(req, res) {
     maj: num(tu.value?.header.timestamp) ?? Math.floor(Date.now() / 1000),
     courses: tu.status === 'fulfilled' ? courses(tu.value) : null,
     alertes: al.status === 'fulfilled' ? alertes(al.value) : null,
+    positions: vp.status === 'fulfilled' ? positions(vp.value) : null,
   });
 }

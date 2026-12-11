@@ -23,10 +23,14 @@ def main():
     source = sys.argv[1] if len(sys.argv) > 1 else io.BytesIO(urllib.request.urlopen(URL, timeout=120).read())
     z = zipfile.ZipFile(source)
 
-    quais = {r['stop_id']: ARRETS[r['parent_station']] for r in lire(z, 'stops.txt') if r['parent_station'] in ARRETS}
+    stops = {r['stop_id']: r for r in lire(z, 'stops.txt')}
+    quais = {i: ARRETS[r['parent_station']] for i, r in stops.items() if r['parent_station'] in ARRETS}
     trips = {r['trip_id']: r for r in lire(z, 'trips.txt') if r['route_id'] in LIGNES}
     passages = {}  # trip → arrêt → (ordre, heure, montée possible, descente possible)
+    desservis = set()  # quais des lignes, pour nommer l'arrêt où se trouve un bus (temps réel)
     for r in lire(z, 'stop_times.txt'):
+        if r['trip_id'] in trips:
+            desservis.add(r['stop_id'])
         if r['trip_id'] in trips and r['stop_id'] in quais:
             passages.setdefault(r['trip_id'], {})[quais[r['stop_id']]] = (
                 int(r['stop_sequence']), r['departure_time'][:5], r['pickup_type'] != '1', r['drop_off_type'] != '1')
@@ -72,7 +76,10 @@ def main():
             key=lambda i: min(courses[i]['h'].values()))
 
     info = next(lire(z, 'feed_info.txt'), {})
-    sortie = {'genere': aujourdhui.isoformat(), 'fin': info.get('feed_end_date', ''), 'courses': courses, 'jours': jours}
+    noms = {i: f"{stops[i]['stop_name']} ({stops[i]['city_name']})" if stops[i]['city_name'] else stops[i]['stop_name']
+            for i in sorted(desservis)}
+    sortie = {'genere': aujourdhui.isoformat(), 'fin': info.get('feed_end_date', ''), 'courses': courses, 'jours': jours,
+              'noms': noms}
     with open('public/horaires.json', 'w') as f:
         json.dump(sortie, f, ensure_ascii=False, separators=(',', ':'))
 
