@@ -1,0 +1,7 @@
+# Mon prochain bus
+
+Prochains bus Aléop 310 et E311 entre Héric (Neuville Rond-point, Plein Ciel) et Nantes Place du Cirque : https://bus.paulbodin.fr
+
+- `public/index.html` : la page (HTML, CSS et JS sans dépendance). Mode aller le matin, retour l'après-midi ; arrêt de la voiture et temps de marche retenus dans le navigateur.
+- `public/horaires.json` : courses et jours de circulation sur 45 jours, généré par `python3 scripts/generer.py` depuis le [GTFS Aléop](https://transport.data.gouv.fr/datasets/reseau-interurbain-aleop-pays-de-la-loire).
+- `.github/workflows/horaires.yml` : régénère les horaires chaque lundi et les commite ; Vercel redéploie.

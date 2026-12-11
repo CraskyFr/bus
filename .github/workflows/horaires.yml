@@ -1,0 +1,29 @@
+name: Horaires
+
+# Chaque lundi : régénère public/horaires.json depuis le GTFS Aléop et le commite s'il a changé
+# (Vercel redéploie alors le site). Lançable à la main depuis l'onglet Actions.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  horaires:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 scripts/generer.py
+      - if: github.event_name != 'pull_request'
+        run: |
+          git diff --quiet public/horaires.json && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Horaires Aléop du $(date +%d/%m/%Y)"
+          git push
