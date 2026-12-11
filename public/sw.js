@@ -1,7 +1,8 @@
-// Hors ligne : la page, les horaires et les icônes sont gardés en cache et resservis sans réseau
-// (dans le bus, au parking). Toujours le réseau d'abord, pour ne jamais montrer un vieil horaire quand il y a du réseau.
-// Le temps réel (/api/) et les sites tiers (polices, carte) ne passent pas par le cache.
-const CACHE = 'bus-v1';
+// Ouverture instantanée et hors ligne : la page, les horaires et les icônes sont servis tout de suite depuis le cache,
+// puis remis à jour en arrière-plan (la nouvelle version sert à l'ouverture suivante ; les horaires ne changent
+// qu'une fois par semaine). Sans cache (première visite), le réseau. Le temps réel (/api/) et les sites tiers
+// (polices, carte) ne passent pas par le cache.
+const CACHE = 'bus-v2';
 const COQUILLE = ['/', '/horaires.json', '/ponctualite.json', '/manifest.webmanifest', '/icone.svg', '/icone-180.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,15 +20,16 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  const cle = url.pathname; // sans paramètres : une seule entrée par fichier
+  const reseau = fetch(e.request).then((r) => {
+    if (r.ok) {
+      const copie = r.clone();
+      caches.open(CACHE).then((c) => c.put(cle, copie));
+    }
+    return r;
+  });
+  e.waitUntil(reseau.catch(() => {}));
   e.respondWith(
-    fetch(e.request)
-      .then((r) => {
-        if (r.ok) {
-          const copie = r.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copie));
-        }
-        return r;
-      })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('/'))),
+    caches.match(cle).then((enCache) => enCache || reseau.catch(() => caches.match('/'))),
   );
 });

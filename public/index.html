@@ -26,6 +26,7 @@
         --jaune: #f2d263;
       }
       * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
       body {
         margin: 0;
         background: var(--fond);
@@ -76,6 +77,22 @@
       .arret .detail { color: var(--doux); }
       .arret .ensuite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--piste); font-size: 14px; color: var(--doux); }
       .vide { color: var(--doux); margin-top: 8px; }
+      .resume-reglages { width: 100%; margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        border: 0; border-radius: 14px; background: var(--piste); padding: 12px 16px; font: inherit; color: var(--texte); text-align: left; cursor: pointer; }
+      .resume-reglages .modifier { color: var(--vert); font-weight: 700; white-space: nowrap; }
+      .replier { grid-column: 1 / -1; justify-self: end; border: 0; background: none; font: inherit; font-weight: 700; color: var(--vert); cursor: pointer; padding: 0; }
+      .arret.compact { display: flex; align-items: center; gap: 10px; width: 100%; font: inherit; color: var(--texte); cursor: pointer; text-align: left; padding: 14px 18px; }
+      .arret.compact b { color: var(--doux); }
+      .arret.compact > span:first-of-type { font-weight: 800; color: var(--vert); font-size: 18px; }
+      .arret.compact .dans-court { color: var(--doux); font-size: 14px; }
+      .arret.compact .chevron { margin-left: auto; font-size: 22px; color: var(--doux); }
+      .arret .nom[data-autre] { cursor: pointer; }
+      .puces { margin-left: auto; display: flex; gap: 6px; }
+      .puces .puce { margin-left: 0; }
+      .infos { font-size: 14px; color: var(--doux); }
+      .infos > summary { cursor: pointer; display: inline-block; background: var(--piste); border-radius: 999px; padding: 4px 12px; font-weight: 700; list-style: none; }
+      .infos > summary::-webkit-details-marker { display: none; }
+      .infos .alerte { margin-top: 8px; color: var(--texte); }
       .partir { margin-top: 10px; font-size: 18px; }
       .partir b { font-weight: 800; }
       .position { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
@@ -134,7 +151,8 @@
         <button data-mode="retour"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" /></svg>Retour maison</button>
       </div>
 
-      <div class="reglages">
+      <button class="resume-reglages" id="resume-reglages" hidden></button>
+      <div class="reglages" id="reglages">
         <div>
           <span><svg viewBox="0 0 24 24"><path d="M5 17h-2v-5l2-5h14l2 5v5h-2M5 12h14" /><circle cx="7.5" cy="17" r="2" /><circle cx="16.5" cy="17" r="2" /></svg>Ma voiture est garée à</span>
           <div class="seg" role="group" aria-label="Arrêt où est garée la voiture" id="voiture">
@@ -152,6 +170,7 @@
             <button data-m="20">20′</button>
           </div>
         </div>
+        <button class="replier" id="replier" hidden>Masquer les réglages</button>
       </div>
 
       <section class="alertes" id="alertes" aria-label="Perturbations" hidden></section>
@@ -178,12 +197,18 @@
       const lire = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
       const ecrire = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
       const etat = {
-        mode: null, // choisi automatiquement selon l'heure, sauf si on touche le bouton
+        mode: null, // selon l'heure, ou le dernier choix de la journée (bus:mode)
+        replie: lire('bus:regle', '') === '1', // réglages déjà faits une fois : repliés en une ligne
+        autreOuvert: false, // carte de l'arrêt sans la voiture, dépliée
         voiture: lire('bus:voiture', 'pleinciel'),
         marche: Number(lire('bus:marche', '0')),
       };
       let donnees = null;
       let tempsReel = null; // réponse de /api/temps-reel, null tant qu'elle n'est pas arrivée
+      try { // à l'ouverture : la dernière réponse si elle a moins de 3 min, en attendant la nouvelle
+        const r = JSON.parse(localStorage.getItem('bus:rt'));
+        if (r && Date.now() / 1000 - r.maj < 180) tempsReel = r;
+      } catch {}
       let annules = [];
       let stats = null; // ponctualite.json, relevée par aubrais
 
@@ -282,7 +307,16 @@
       function rendre() {
         const t = maintenant();
         document.getElementById('horloge').textContent = `${t.jour} ${t.hh} h ${t.mm}`;
-        if (!etat.mode) etat.mode = t.min < 12 * 60 ? 'aller' : 'retour';
+        if (!etat.mode) {
+          let choix = null;
+          try { choix = JSON.parse(lire('bus:mode', 'null')); } catch {}
+          etat.mode = choix?.date === t.date ? choix.mode : t.min < 12 * 60 ? 'aller' : 'retour';
+        }
+        document.getElementById('reglages').hidden = etat.replie;
+        document.getElementById('replier').hidden = lire('bus:regle', '') !== '1';
+        const resume = document.getElementById('resume-reglages');
+        resume.hidden = !etat.replie;
+        resume.innerHTML = `<span>Voiture à <b>${COURT[etat.voiture]}</b> · ${etat.marche ? `<b>${etat.marche} min</b> pour rejoindre ${etat.mode === 'aller' ? "l'arrêt" : 'le Cirque'}` : "déjà à l'arrêt"}</span><span class="modifier">Modifier</span>`;
         document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === etat.mode));
         document.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === etat.voiture));
         document.querySelectorAll('[data-m]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.m === etat.marche));
@@ -312,19 +346,30 @@
              ${(() => { const o = ouEstLeBus(best); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>${carte(o.v)}` : ''; })()}`
           : `<div class="titre">${bus}${titre}</div><p>Aucun bus dans les 7 prochains jours.</p>`;
 
-        document.getElementById('arrets').innerHTML = ['neuville', 'pleinciel'].map((a) => {
-          const liste = ps.filter((p) => p.arret === a).sort((x, y) => x.abs - y.abs);
+        // La voiture d'abord ; l'autre arrêt tient sur une ligne tant qu'on ne le déplie pas.
+        // Si le bus de la grande carte est aussi le premier de l'arrêt, la carte montre le suivant (pas de doublon).
+        const autre = etat.voiture === 'neuville' ? 'pleinciel' : 'neuville';
+        document.getElementById('arrets').innerHTML = [etat.voiture, autre].map((a) => {
+          let liste = ps.filter((p) => p.arret === a).sort((x, y) => x.abs - y.abs);
+          const doublon = best && liste[0] && liste[0].t === best.t && liste[0].j === best.j;
+          if (doublon) liste = liste.slice(1);
           const [p, ...suite] = liste;
+          const voiture = a === etat.voiture;
+          if (!voiture && !etat.autreOuvert)
+            return `<button class="arret compact" data-autre aria-expanded="false">${pin}<b>${COURT[a]}</b>
+              ${p ? `<span>${fmt(p.dep)}</span>${badge(p.ligne)}<span class="dans-court">${quand(p, t)}</span>` : '<span>aucun bus</span>'}
+              <span class="chevron" aria-hidden="true">›</span></button>`;
           const ensuite = suite.filter((x) => x.j === p?.j).slice(0, 3).map((x) => `${fmt(x.dep)}${x.rd > 1 ? ` (+${x.rd})` : ''} ${x.ligne}`).join(' · ');
-          return `<div class="arret${a === etat.voiture ? ' voiture' : ''}">
-              <div class="nom">${pin}${NOMS[a]}${a === etat.voiture ? '<span class="puce">ma voiture</span>' : ''}</div>
+          const puces = (voiture ? '<span class="puce">ma voiture</span>' : '') + (doublon ? '<span class="puce">bus suivant</span>' : '');
+          return `<div class="arret${voiture ? ' voiture' : ''}">
+              <div class="nom"${voiture ? '' : ' data-autre role="button" tabindex="0" aria-expanded="true"'}>${pin}${NOMS[a]}<span class="puces">${puces}</span></div>
               ${p ? `<div class="ligne"><span class="heure">${fmt(p.dep)}</span>${badge(p.ligne)}</div>
                      <div class="detail">${quand(p, t)} · ${aller ? 'Cirque' : COURT[a]} à ${fmt(p.arr)}</div>
                      ${etatDirect(p)}
                      ${(() => { const o = ouEstLeBus(p); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>` : ''; })()}
                      ${ponctualite(p)}
                      ${ensuite ? `<div class="ensuite">Ensuite : ${ensuite}</div>` : ''}`
-                  : '<p class="vide">Aucun bus.</p>'}
+                  : '<p class="vide">Aucun autre bus.</p>'}
             </div>`;
         }).join('');
         rendreAlertes(t);
@@ -380,17 +425,23 @@
         const zone = document.getElementById('alertes');
         const lignes = [];
         const vus = new Set();
-        for (const p of annules.filter((x) => x.j === 0).sort((x, y) => x.prevu - y.prevu)) {
+        for (const p of annules.filter((x) => x.j === 0 && x.prevu <= t.min + 120).sort((x, y) => x.prevu - y.prevu)) {
           const cle = p.t + p.j; // une seule ligne par course, au premier arrêt
           if (vus.has(cle)) continue;
           vus.add(cle);
           lignes.push(`<div class="alerte grave"><b>Annulé</b> : ${badge(p.ligne)} de ${fmt(p.prevu)} ${etat.mode === 'aller' ? 'à ' + NOMS[p.arret] : 'Place du Cirque → ' + COURT[p.arret]}</div>`);
         }
+        const infos = [];
         for (const a of tempsReel?.alertes ?? []) {
+          const urgent = a.grave || ['Grève', 'Manifestation', 'Accident', 'Météo'].includes(a.cause);
           const sous = [a.cause, a.effet, a.fin && `jusqu'au ${new Date(a.fin * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' })}`].filter(Boolean).join(' · ');
           const detail = a.detail && a.detail !== '.' && a.detail !== a.titre ? `<p>${echapper(a.detail)}</p>` : '';
-          lignes.push(`<details class="alerte${a.grave ? ' grave' : ''}"><summary>${a.lignes.map(badge).join(' ')} ${echapper(a.titre)}</summary>${sous ? `<p class="sous-alerte">${echapper(sous)}</p>` : ''}${detail}</details>`);
+          const bloc = `<details class="alerte${urgent ? ' grave' : ''}"><summary>${a.lignes.map(badge).join(' ')} ${echapper(a.titre)}</summary>${sous ? `<p class="sous-alerte">${echapper(sous)}</p>` : ''}${detail}</details>`;
+          (urgent ? lignes : infos).push(bloc);
         }
+        // Les infos sans conséquence (départ ajouté, terminus changé…) derrière une pastille.
+        const ouvert = zone.querySelector('.infos')?.open ? ' open' : '';
+        if (infos.length) lignes.push(`<details class="infos"${ouvert}><summary>${infos.length} info${infos.length > 1 ? 's' : ''} ligne</summary>${infos.join('')}</details>`);
         zone.innerHTML = lignes.join('');
         zone.hidden = !lignes.length;
         const etatRt = document.getElementById('etat-rt');
@@ -403,16 +454,29 @@
         try {
           const r = await fetch('/api/temps-reel');
           tempsReel = r.ok ? await r.json() : false;
+          if (tempsReel) ecrire('bus:rt', JSON.stringify(tempsReel));
         } catch {
           tempsReel = false;
         }
         rendre();
       }
 
-      document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { etat.mode = b.dataset.mode; rendre(); }));
-      document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => { etat.voiture = b.dataset.v; ecrire('bus:voiture', etat.voiture); rendre(); }));
+      document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        etat.mode = b.dataset.mode;
+        ecrire('bus:mode', JSON.stringify({ mode: etat.mode, date: maintenant().date })); // gardé jusqu'au soir
+        rendre();
+      }));
+      document.getElementById('resume-reglages').addEventListener('click', () => { etat.replie = false; rendre(); });
+      document.getElementById('replier').addEventListener('click', () => { etat.replie = true; rendre(); });
+      document.getElementById('arrets').addEventListener('click', (e) => {
+        if (e.target.closest('[data-autre]')) { etat.autreOuvert = !etat.autreOuvert; rendre(); }
+      });
+      document.getElementById('arrets').addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('div[data-autre]')) { e.preventDefault(); etat.autreOuvert = !etat.autreOuvert; rendre(); }
+      });
+      document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => { etat.voiture = b.dataset.v; ecrire('bus:voiture', etat.voiture); ecrire('bus:regle', '1'); rendre(); }));
       document.getElementById('jour').addEventListener('change', (e) => { etat.jour = e.target.value; rendre(); });
-      document.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { etat.marche = +b.dataset.m; ecrire('bus:marche', etat.marche); rendre(); }));
+      document.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { etat.marche = +b.dataset.m; ecrire('bus:marche', etat.marche); ecrire('bus:regle', '1'); rendre(); }));
 
       rendre();
       fetch('horaires.json', { cache: 'no-cache' })
