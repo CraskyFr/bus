@@ -1,6 +1,6 @@
 // Temps réel Aléop (GTFS-RT de transport.data.gouv.fr), réduit aux lignes 310 et E311 et à nos arrêts.
 // Réponse : { maj, courses: { tripId: { date, annulee, arrets: [[ordre, arrêt, retard s, sauté]] } }, alertes: [...],
-//   positions: { tripId: { date, lat, lon, ordre, arret, arrive, ts } } }
+//   positions: { tripId: { date, ligne, versNantes, lat, lon, ordre, arret, arrive, ts } } }
 // Mise en cache 20 s sur Vercel : le flux source n'est appelé qu'une fois par tranche de 20 s, quel que soit le trafic.
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 
@@ -46,6 +46,8 @@ export function positions(feed) {
     if (!v?.trip || !LIGNES.has(v.trip.routeId) || !v.position) continue;
     res[v.trip.tripId] = {
       date: v.trip.startDate,
+      ligne: v.trip.routeId === '311' ? 'E311' : v.trip.routeId,
+      versNantes: v.trip.directionId === 0, // direction 0 : « … > Nantes »
       lat: Math.round(v.position.latitude * 1e5) / 1e5,
       lon: Math.round(v.position.longitude * 1e5) / 1e5,
       ordre: v.currentStopSequence,

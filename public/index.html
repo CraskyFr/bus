@@ -99,9 +99,13 @@
       .position { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
       .principal .position { font-size: 16px; opacity: 0.95; }
       .arret .position { color: var(--doux); }
-      .carte { margin-top: 8px; }
-      .carte summary { cursor: pointer; font-weight: 700; font-size: 15px; }
-      .carte iframe { display: block; width: 100%; height: 220px; border: 0; border-radius: 14px; margin-top: 8px; background: var(--piste); }
+      .voir-carte { margin-top: 8px; border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; cursor: pointer; }
+      .carte-zone { height: 360px; margin-top: 12px; border-radius: 14px; overflow: hidden; background: var(--piste); }
+      .legende { margin: 8px 0 0; font-size: 13px; color: var(--doux); }
+      .nb-bus { margin-left: auto; font-weight: 600; color: var(--doux); }
+      .bus-marqueur .badge { box-shadow: 0 1px 4px #0005; border: 2px solid #fff; font-size: 13px; }
+      .leaflet-tooltip.etiquette { font: 600 12px Figtree, system-ui, sans-serif; color: var(--vert); }
+      .leaflet-popup-content { font: 500 14px/1.4 Figtree, system-ui, sans-serif; }
       .habitude { margin-top: 4px; font-size: 14px; color: var(--doux); }
       .journee { margin-top: 16px; background: var(--carte); border: 1.5px solid var(--bord); border-radius: 20px; padding: 14px 18px; }
       .journee summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -183,6 +187,12 @@
           <select id="jour" aria-label="Jour affiché" onclick="event.stopPropagation()"></select>
         </summary>
         <div id="table-jour"></div>
+      </details>
+
+      <details class="journee carte-bus" id="carte-bus">
+        <summary>Carte des bus <span class="nb-bus" id="nb-bus"></span></summary>
+        <div id="carte" class="carte-zone" role="region" aria-label="Carte des bus 310 et E311"></div>
+        <p class="legende">Bus 310 et E311 localisés par Aléop, mis à jour toutes les 30 s. Touche un bus pour son prochain arrêt et son retard. Ronds : tes arrêts et Nantes.</p>
       </details>
 
       <footer>
@@ -296,11 +306,6 @@
           : `Le bus est ${v.arrive ? 'à' : 'en route vers'} ${nom}, ${reste === 1 ? '1 arrêt' : reste + ' arrêts'} avant ${ici === 'ton arrêt' ? 'le tien' : ici}`;
         return { txt: txt + (age >= 3 ? ` (il y a ${age} min)` : ''), v };
       }
-      function carte(v) {
-        const d = 0.012;
-        const src = `https://www.openstreetmap.org/export/embed.html?bbox=${v.lon - d * 1.6},${v.lat - d},${v.lon + d * 1.6},${v.lat + d}&layer=mapnik&marker=${v.lat},${v.lon}`;
-        return `<details class="carte"><summary>Voir sur la carte</summary><iframe loading="lazy" title="Position du bus" src="${src}"></iframe></details>`;
-      }
       const busIcone = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M8 21v-4M16 21v-4"/></svg>';
       const badge = (l) => `<span class="badge l${l}">${l}</span>`;
       const pin = '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
@@ -345,7 +350,7 @@
                <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                ${aller ? best.nn : NOMS[best.arret]} à ${fmt(best.arr)}</div>
              ${best.nn !== NOMS.cirque ? `<div class="hors-cirque">Ce bus ne passe pas Place du Cirque : ${aller ? 'terminus' : 'départ'} ${best.nn}.</div>` : ''}
-             ${(() => { const o = ouEstLeBus(best); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>${carte(o.v)}` : ''; })()}`
+             ${(() => { const o = ouEstLeBus(best); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div><button class="voir-carte" data-voir="${best.t}">Voir sur la carte</button>` : ''; })()}`
           : `<div class="titre">${bus}${titre}</div><p>Aucun bus dans les 7 prochains jours.</p>`;
 
         // La voiture d'abord ; l'autre arrêt tient sur une ligne tant qu'on ne le déplie pas.
@@ -376,6 +381,7 @@
         }).join('');
         rendreAlertes(t);
         rendreJournee(t);
+        majCarte();
       }
 
       // « Pars à 8h47 » : départ moins le temps de marche choisi (rien si 0 ou si le bus n'est pas aujourd'hui).
@@ -452,11 +458,85 @@
           : tempsReel === false ? 'Temps réel indisponible : horaires théoriques seulement.' : '';
       }
 
+      // ---------- Carte interactive (Leaflet, chargé à la première ouverture pour garder la page légère) ----------
+      let carteL = null;
+      const marqueursBus = {};
+      let leaflet = null; // une seule fois, même si la carte s'ouvre par deux chemins en même temps
+      function chargerLeaflet() {
+        if (leaflet) return leaflet;
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+        document.head.append(css);
+        leaflet = new Promise((ok, ko) => {
+          const js = document.createElement('script');
+          js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+          js.onload = ok;
+          js.onerror = () => { leaflet = null; ko(); };
+          document.head.append(js);
+        });
+        return leaflet;
+      }
+      async function ouvrirCarte(focus) {
+        const zone = document.getElementById('carte-bus');
+        zone.open = true;
+        try { await chargerLeaflet(); } catch {
+          document.getElementById('carte').textContent = 'Carte indisponible (pas de réseau ?).';
+          return;
+        }
+        if (!carteL) {
+          carteL = L.map('carte', { scrollWheelZoom: false }).setView([47.32, -1.62], 10);
+          L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(carteL);
+          const traits = Object.entries(donnees?.traces ?? {}).map(([l, pts]) =>
+            L.polyline(pts, { color: l === '310' ? '#d4ab2c' : '#2b5a41', weight: 4, opacity: 0.75 }).bindTooltip(l).addTo(carteL));
+          for (const [k, ll] of Object.entries(donnees?.lieux ?? {}))
+            L.circleMarker(ll, { radius: 7, color: '#2b5a41', weight: 3, fillColor: '#fff', fillOpacity: 1 })
+              .bindTooltip(NOMS[k] ?? k, { permanent: ['neuville', 'pleinciel', 'cirque'].includes(k), direction: 'right', className: 'etiquette' })
+              .addTo(carteL);
+          if (traits.length) carteL.fitBounds(L.featureGroup(traits).getBounds(), { padding: [10, 10] });
+        }
+        carteL.invalidateSize();
+        majCarte();
+        if (focus && marqueursBus[focus]) {
+          carteL.setView(marqueursBus[focus].getLatLng(), 13);
+          marqueursBus[focus].openPopup();
+        }
+        zone.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      function majCarte() {
+        const pos = tempsReel?.positions ?? {};
+        const n = Object.keys(pos).length;
+        document.getElementById('nb-bus').textContent = n ? `· ${n} en route` : '';
+        if (!carteL) return;
+        for (const t of Object.keys(marqueursBus)) if (!pos[t]) { marqueursBus[t].remove(); delete marqueursBus[t]; }
+        for (const [t, v] of Object.entries(pos)) {
+          const r = tempsReel.courses?.[t];
+          const u = r?.arrets.filter((x) => x[0] <= v.ordre).sort((a, b) => a[0] - b[0]).at(-1);
+          const retard = r?.annulee ? 'annulé' : u?.[2] == null ? '' : Math.round(u[2] / 60) > 1 ? `+${Math.round(u[2] / 60)} min` : "à l'heure";
+          const c = donnees?.courses.find((x) => x.t === t);
+          const vers = v.versNantes ? (c?.nn ?? 'Nantes') : 'Héric et au-delà';
+          const ligne = v.ligne ?? c?.l ?? '';
+          const texte = `${badge(ligne)} vers ${echapper(vers)}<br>${v.arrive ? 'À' : 'Prochain arrêt :'} ${echapper(donnees?.noms?.[v.arret] ?? '—')}${retard ? `<br>${retard}` : ''}`;
+          if (marqueursBus[t]) marqueursBus[t].setLatLng([v.lat, v.lon]).setPopupContent(texte);
+          else
+            marqueursBus[t] = L.marker([v.lat, v.lon], {
+              icon: L.divIcon({ className: 'bus-marqueur', html: `<span class="badge l${ligne}">${ligne || 'bus'}</span>`, iconSize: null }),
+              title: `Bus ${ligne}`,
+            }).bindPopup(texte).addTo(carteL);
+        }
+      }
+      document.getElementById('carte-bus').addEventListener('toggle', (e) => { if (e.target.open) ouvrirCarte(); });
+      document.getElementById('principal').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-voir]');
+        if (b) ouvrirCarte(b.dataset.voir);
+      });
+
       async function chargerTempsReel() {
         try {
           const r = await fetch('/api/temps-reel');
           tempsReel = r.ok ? await r.json() : false;
           if (tempsReel) ecrire('bus:rt', JSON.stringify(tempsReel));
+          majCarte();
         } catch {
           tempsReel = false;
         }

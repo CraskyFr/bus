@@ -8,6 +8,7 @@ montée et la descente autorisées, et la liste des courses de chaque jour sur J
 Usage : python3 scripts/generer.py [gtfs.zip]   (sans argument : téléchargement)
 """
 import csv, datetime, io, json, sys, urllib.request, zipfile
+from collections import Counter
 
 URL = 'https://www.data.gouv.fr/api/1/datasets/r/916752e4-5daa-48bd-8bc1-4dd8d64f1d4a'
 LIGNES = {'310': '310', '311': 'E311'}  # route_id → nom affiché
@@ -41,6 +42,8 @@ def main():
                 int(r['stop_sequence']), r['departure_time'][:5], r['pickup_type'] != '1', r['drop_off_type'] != '1')
 
     courses, index = [], {}
+    # Carte : nos arrêts, puis les terminus nantais du week-end
+    lieux = {ARRETS[i]: [round(float(r['stop_lat']), 5), round(float(r['stop_lon']), 5)] for i, r in stops.items() if i in ARRETS}
     for tid, p in passages.items():
         nantes = None  # nom du point nantais quand le bus ne passe pas Place du Cirque
         if 'cirque' not in p:
@@ -52,6 +55,7 @@ def main():
             p['cirque'] = bout[:4]
             st = stops[bout[4]]
             nantes = st['stop_name'] if st['city_name'] in ('', 'Nantes') else f"{st['stop_name']} ({st['city_name']})"
+            lieux[nantes] = [round(float(st['stop_lat']), 5), round(float(st['stop_lon']), 5)]
         heric = [a for a in ('neuville', 'pleinciel') if a in p]
         aller = all(p[a][0] < p['cirque'][0] for a in heric)
         if aller:  # Héric → Cirque : montée à Héric, descente au Cirque
@@ -69,6 +73,25 @@ def main():
         if nantes:
             course['nn'] = nantes
         courses.append(course)
+
+    # Tracé de chaque ligne pour la carte : la forme la plus courante des courses Héric → Place du Cirque,
+    # un point sur N (≤ 400 points par ligne, assez pour l'échelle de la carte).
+    formes = {}
+    for c in courses:
+        if c['s'] == 'aller' and 'nn' not in c:
+            formes.setdefault(c['l'], Counter())[trips[c['t']]['shape_id']] += 1
+    choisies = {f.most_common(1)[0][0]: l for l, f in formes.items()}
+    points = {}
+    for r in lire(z, 'shapes.txt'):
+        if r['shape_id'] in choisies:
+            points.setdefault(r['shape_id'], []).append(
+                (int(r['shape_pt_sequence']), round(float(r['shape_pt_lat']), 5), round(float(r['shape_pt_lon']), 5)))
+    traces = {}
+    for sid, pts in points.items():
+        pts.sort()
+        pas = max(1, -(-len(pts) // 400))  # arrondi au-dessus
+        garde = pts[::pas] + ([pts[-1]] if (len(pts) - 1) % pas else [])
+        traces[choisies[sid]] = [[la, lo] for _, la, lo in garde]
 
     cal = {r['service_id']: r for r in lire(z, 'calendar.txt')}
     exc = {}
@@ -95,7 +118,7 @@ def main():
     noms = {i: f"{stops[i]['stop_name']} ({stops[i]['city_name']})" if stops[i]['city_name'] else stops[i]['stop_name']
             for i in sorted(desservis)}
     sortie = {'genere': aujourdhui.isoformat(), 'fin': info.get('feed_end_date', ''), 'courses': courses, 'jours': jours,
-              'noms': noms}
+              'noms': noms, 'lieux': lieux, 'traces': traces}
     with open('public/horaires.json', 'w') as f:
         json.dump(sortie, f, ensure_ascii=False, separators=(',', ':'))
 
@@ -103,7 +126,9 @@ def main():
     semaine = [d for d in jours if datetime.date.fromisoformat(d).weekday() < 5]
     vides = [d for d in semaine if not jours[d]]
     assert len(vides) < len(semaine) / 2, f'aucune course trouvée sur {len(vides)} jours de semaine : le GTFS a changé ?'
-    print(f'{len(courses)} courses, {len(jours)} jours, {len(vides)} jours de semaine sans bus')
+    assert set(traces) == {'310', 'E311'} and all(len(t) > 50 for t in traces.values()), 'tracés des lignes manquants'
+    print(f'{len(courses)} courses, {len(jours)} jours, {len(vides)} jours de semaine sans bus, '
+          f"tracés {', '.join(f'{l} {len(t)} points' for l, t in traces.items())}")
 
 
 if __name__ == '__main__':
