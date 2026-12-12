@@ -77,6 +77,7 @@
       .arret .detail { color: var(--doux); }
       .arret .ensuite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--piste); font-size: 14px; color: var(--doux); }
       .vide { color: var(--doux); margin-top: 8px; }
+      .hors-cirque { margin-top: 8px; font-size: 15px; opacity: 0.9; }
       .resume-reglages { width: 100%; margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
         border: 0; border-radius: 14px; background: var(--piste); padding: 12px 16px; font: inherit; color: var(--texte); text-align: left; cursor: pointer; }
       .resume-reglages .modifier { color: var(--vert); font-weight: 700; white-space: nowrap; }
@@ -258,7 +259,7 @@
               const dep = prevu + (rd?.retard ?? 0);
               const arr = enMin(c.h[vers]) + (ra?.retard ?? rd?.retard ?? 0);
               if (j === 0 && dep < t.min + etat.marche) continue;
-              const p = { t: c.t, arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr, prevu, rd: rd ? rd.retard : null, qd: c.q[de], de };
+              const p = { t: c.t, arret: a, ligne: c.l, dep, arr, j, abs: j * 1440 + dep, absArr: j * 1440 + arr, prevu, rd: rd ? rd.retard : null, qd: c.q[de], de, nn: c.nn ?? NOMS.cirque };
               if (rd?.annule || ra?.annule) annules.push(p);
               else res.push(p);
             }
@@ -289,7 +290,7 @@
         if (reste < 0) return null;
         const nom = echapper(donnees.noms?.[v.arret] ?? 'un arrêt de la ligne');
         const age = Math.round((Date.now() / 1000 - v.ts) / 60);
-        const ici = p.de === 'cirque' ? 'Place du Cirque' : 'ton arrêt';
+        const ici = p.de === 'cirque' ? p.nn : 'ton arrêt';
         const txt = reste === 0
           ? (v.arrive ? `Le bus est à ${ici}` : `Le bus arrive à ${ici}`)
           : `Le bus est ${v.arrive ? 'à' : 'en route vers'} ${nom}, ${reste === 1 ? '1 arrêt' : reste + ' arrêts'} avant ${ici === 'ton arrêt' ? 'le tien' : ici}`;
@@ -316,11 +317,11 @@
         document.getElementById('replier').hidden = lire('bus:regle', '') !== '1';
         const resume = document.getElementById('resume-reglages');
         resume.hidden = !etat.replie;
-        resume.innerHTML = `<span>Voiture à <b>${COURT[etat.voiture]}</b> · ${etat.marche ? `<b>${etat.marche} min</b> pour rejoindre ${etat.mode === 'aller' ? "l'arrêt" : 'le Cirque'}` : "déjà à l'arrêt"}</span><span class="modifier">Modifier</span>`;
+        resume.innerHTML = `<span>Voiture à <b>${COURT[etat.voiture]}</b> · ${etat.marche ? `<b>${etat.marche} min</b> pour rejoindre ${etat.mode === 'aller' ? "l'arrêt" : "l'arrêt à Nantes"}` : "déjà à l'arrêt"}</span><span class="modifier">Modifier</span>`;
         document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === etat.mode));
         document.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === etat.voiture));
         document.querySelectorAll('[data-m]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.m === etat.marche));
-        document.getElementById('label-marche').textContent = etat.mode === 'aller' ? "Temps pour rejoindre l'arrêt" : 'Temps pour rejoindre Place du Cirque';
+        document.getElementById('label-marche').textContent = etat.mode === 'aller' ? "Temps pour rejoindre l'arrêt" : "Temps pour rejoindre l'arrêt à Nantes";
         if (!donnees) return;
 
         const principal = document.getElementById('principal');
@@ -334,15 +335,16 @@
         // Aller : arrivée la plus tôt Place du Cirque, depuis l'un ou l'autre arrêt. Retour : arrivée la plus tôt à la voiture.
         const candidats = aller ? ps : ps.filter((p) => p.arret === etat.voiture);
         const best = candidats.reduce((b, p) => (!b || p.absArr < b.absArr || (p.absArr === b.absArr && p.arret === etat.voiture) ? p : b), null);
-        const titre = aller ? 'Le plus rapide pour arriver Place du Cirque' : `Le plus rapide pour rentrer à ${NOMS[etat.voiture]}`;
+        const titre = aller ? `Le plus rapide pour arriver ${best && best.nn !== NOMS.cirque ? 'à Nantes' : 'Place du Cirque'}` : `Le plus rapide pour rentrer à ${NOMS[etat.voiture]}`;
         const bus = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M8 21v-4M16 21v-4"/><circle cx="8" cy="14" r=".5"/><circle cx="16" cy="14" r=".5"/></svg>';
         principal.innerHTML = best
           ? `<div class="titre">${bus}${titre}</div>
              ${partir(best, t)}
              <div class="grand"><span class="heure">${fmt(best.dep)}</span><span class="dans">${quand(best, t)}</span>${etatDirect(best)}</div>
-             <div class="trajet">${badge(best.ligne)} ${pin}<b>${aller ? NOMS[best.arret] : NOMS.cirque}</b>
+             <div class="trajet">${badge(best.ligne)} ${pin}<b>${aller ? NOMS[best.arret] : best.nn}</b>
                <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-               ${aller ? NOMS.cirque : NOMS[best.arret]} à ${fmt(best.arr)}</div>
+               ${aller ? best.nn : NOMS[best.arret]} à ${fmt(best.arr)}</div>
+             ${best.nn !== NOMS.cirque ? `<div class="hors-cirque">Ce bus ne passe pas Place du Cirque : ${aller ? 'terminus' : 'départ'} ${best.nn}.</div>` : ''}
              ${(() => { const o = ouEstLeBus(best); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>${carte(o.v)}` : ''; })()}`
           : `<div class="titre">${bus}${titre}</div><p>Aucun bus dans les 7 prochains jours.</p>`;
 
@@ -364,7 +366,7 @@
           return `<div class="arret${voiture ? ' voiture' : ''}">
               <div class="nom"${voiture ? '' : ' data-autre role="button" tabindex="0" aria-expanded="true"'}>${pin}${NOMS[a]}<span class="puces">${puces}</span></div>
               ${p ? `<div class="ligne"><span class="heure">${fmt(p.dep)}</span>${badge(p.ligne)}</div>
-                     <div class="detail">${quand(p, t)} · ${aller ? 'Cirque' : COURT[a]} à ${fmt(p.arr)}</div>
+                     <div class="detail">${quand(p, t)} · ${aller ? (p.nn === NOMS.cirque ? 'Cirque' : p.nn) : COURT[a]} à ${fmt(p.arr)}${!aller && p.nn !== NOMS.cirque ? ` (départ ${p.nn})` : ''}</div>
                      ${etatDirect(p)}
                      ${(() => { const o = ouEstLeBus(p); return o ? `<div class="position">${busIcone}<span>${o.txt}</span></div>` : ''; })()}
                      ${ponctualite(p)}
@@ -412,10 +414,10 @@
           const passe = etat.jour === t.date && enMin(c.h[de]) + (d?.retard ?? 0) < t.min;
           const info = d?.annule ? '<span class="annule">annulé</span>' : d && d.retard > 1 ? `<span class="retard">+${d.retard}</span>` : d ? '<span class="ok">à l\'heure</span>' : '';
           const hab = ponctualite({ ligne: c.l, de, prevu: enMin(c.h[de]) }).replace(/<[^>]+>/g, '').replace("d'habitude ", '');
-          return `<tr${passe ? ' class="passe"' : ''}><td>${badge(c.l)}</td>${cols.map((a) => `<td>${c.h[a] ? fmt(enMin(c.h[a])) : '—'}</td>`).join('')}<td>${info}${hab ? `<small>${hab}</small>` : ''}</td></tr>`;
+          return `<tr${passe ? ' class="passe"' : ''}><td>${badge(c.l)}</td>${cols.map((a) => `<td>${c.h[a] ? fmt(enMin(c.h[a])) : '—'}${a === 'cirque' && c.nn ? `<small>${c.nn}</small>` : ''}</td>`).join('')}<td>${info}${hab ? `<small>${hab}</small>` : ''}</td></tr>`;
         }).join('');
         document.getElementById('table-jour').innerHTML = lignes.length
-          ? `<table><thead><tr><th>Ligne</th>${cols.map((a) => `<th>${aller && a === 'cirque' ? '→ Cirque' : !aller && a !== 'cirque' ? '→ ' + COURT[a] : COURT[a] ?? 'Cirque'}</th>`).join('')}<th></th></tr></thead><tbody>${corps}</tbody></table>`
+          ? `<table><thead><tr><th>Ligne</th>${cols.map((a) => `<th>${aller && a === 'cirque' ? '→ Nantes' : !aller && a !== 'cirque' ? '→ ' + COURT[a] : COURT[a] ?? 'Nantes'}</th>`).join('')}<th></th></tr></thead><tbody>${corps}</tbody></table>`
           : '<p class="vide">Aucun bus ce jour-là dans ce sens.</p>';
       }
 
@@ -429,7 +431,7 @@
           const cle = p.t + p.j; // une seule ligne par course, au premier arrêt
           if (vus.has(cle)) continue;
           vus.add(cle);
-          lignes.push(`<div class="alerte grave"><b>Annulé</b> : ${badge(p.ligne)} de ${fmt(p.prevu)} ${etat.mode === 'aller' ? 'à ' + NOMS[p.arret] : 'Place du Cirque → ' + COURT[p.arret]}</div>`);
+          lignes.push(`<div class="alerte grave"><b>Annulé</b> : ${badge(p.ligne)} de ${fmt(p.prevu)} ${etat.mode === 'aller' ? 'à ' + NOMS[p.arret] : p.nn + ' → ' + COURT[p.arret]}</div>`);
         }
         const infos = [];
         for (const a of tempsReel?.alertes ?? []) {

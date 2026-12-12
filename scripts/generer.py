@@ -28,17 +28,30 @@ def main():
     trips = {r['trip_id']: r for r in lire(z, 'trips.txt') if r['route_id'] in LIGNES}
     passages = {}  # trip → arrêt → (ordre, heure, montée possible, descente possible)
     desservis = set()  # quais des lignes, pour nommer l'arrêt où se trouve un bus (temps réel)
+    bouts = {}  # trip → (premier arrêt, dernier arrêt), chacun (ordre, heure, montée, descente, stop_id)
     for r in lire(z, 'stop_times.txt'):
         if r['trip_id'] in trips:
             desservis.add(r['stop_id'])
+            x = (int(r['stop_sequence']), r['departure_time'][:5], r['pickup_type'] != '1', r['drop_off_type'] != '1',
+                 r['stop_id'])
+            premier, dernier = bouts.get(r['trip_id'], (x, x))
+            bouts[r['trip_id']] = (min(premier, x), max(dernier, x))
         if r['trip_id'] in trips and r['stop_id'] in quais:
             passages.setdefault(r['trip_id'], {})[quais[r['stop_id']]] = (
                 int(r['stop_sequence']), r['departure_time'][:5], r['pickup_type'] != '1', r['drop_off_type'] != '1')
 
     courses, index = [], {}
     for tid, p in passages.items():
+        nantes = None  # nom du point nantais quand le bus ne passe pas Place du Cirque
         if 'cirque' not in p:
-            continue
+            # Week-end : terminus au Cardo (Orvault) ou à la Gare routière. Côté Nantes = terminus à l'aller
+            # (direction 0, « … > Nantes »), départ au retour ; on le traite comme la Place du Cirque.
+            if not any(a in p for a in ('neuville', 'pleinciel')):
+                continue
+            bout = bouts[tid][1] if trips[tid]['direction_id'] == '0' else bouts[tid][0]
+            p['cirque'] = bout[:4]
+            st = stops[bout[4]]
+            nantes = st['stop_name'] if st['city_name'] in ('', 'Nantes') else f"{st['stop_name']} ({st['city_name']})"
         heric = [a for a in ('neuville', 'pleinciel') if a in p]
         aller = all(p[a][0] < p['cirque'][0] for a in heric)
         if aller:  # Héric → Cirque : montée à Héric, descente au Cirque
@@ -52,7 +65,10 @@ def main():
         h['cirque'] = p['cirque'][1]
         index[tid] = len(courses)
         q = {a: p[a][0] for a in h}  # ordre des arrêts dans la course, pour le retard temps réel
-        courses.append({'t': tid, 'l': LIGNES[trips[tid]['route_id']], 's': 'aller' if aller else 'retour', 'h': h, 'q': q})
+        course = {'t': tid, 'l': LIGNES[trips[tid]['route_id']], 's': 'aller' if aller else 'retour', 'h': h, 'q': q}
+        if nantes:
+            course['nn'] = nantes
+        courses.append(course)
 
     cal = {r['service_id']: r for r in lire(z, 'calendar.txt')}
     exc = {}
